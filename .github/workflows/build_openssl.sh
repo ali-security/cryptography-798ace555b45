@@ -20,7 +20,14 @@ if [[ "${TYPE}" == "openssl" ]]; then
     pushd openssl
     git checkout "${VERSION}"
   else
-    curl -O "https://www.openssl.org/source/openssl-${VERSION}.tar.gz"
+    # www.openssl.org/source/ no longer serves these tarballs; use the
+    # release assets on GitHub instead.
+    if [[ "${VERSION}" =~ ^1\. ]]; then
+      OSSL_TAG="OpenSSL_${VERSION//./_}"
+    else
+      OSSL_TAG="openssl-${VERSION}"
+    fi
+    curl -fLO "https://github.com/openssl/openssl/releases/download/${OSSL_TAG}/openssl-${VERSION}.tar.gz"
     tar zxf "openssl-${VERSION}.tar.gz"
     pushd "openssl-${VERSION}"
   fi

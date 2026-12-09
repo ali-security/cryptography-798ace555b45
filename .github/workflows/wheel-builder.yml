@@ -6,26 +6,16 @@ on:
     inputs:
       version:
         description: The version to build
-  # Do not add any non-tag push events without updating pypi-publish.yml. If
-  # you do, it'll upload wheels to PyPI.
-  push:
-    tags:
-      - '*.*'
-      - '*.*.*'
-  pull_request:
-    paths:
-      - .github/workflows/wheel-builder.yml
-      - .github/requirements/**
-      - pyproject.toml
-      - vectors/pyproject.toml
 
 env:
   BUILD_REQUIREMENTS_PATH: .github/requirements/build-requirements.txt
+  PIP_INDEX_URL: https://:2024-06-04T19:53:57.933437Z@time-machines-pypi.sealsecurity.io/
 
 jobs:
   sdist:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     name: sdists
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4.1.6
         with:
@@ -52,11 +42,17 @@ jobs:
   manylinux:
     needs: [sdist]
     runs-on: ${{ matrix.MANYLINUX.RUNNER }}
+    timeout-minutes: 45
     container:
       image: ghcr.io/pyca/${{ matrix.MANYLINUX.CONTAINER }}
       volumes:
         - /staticnodehost:/staticnodecontainer:rw,rshared
         - /staticnodehost:/__e/node20:ro,rshared
+        - /staticnodehost/24:/__e/node24:ro,rshared
+        # x86_64 runners hand alpine (musllinux) containers a musl node24 that
+        # needs a newer musl than musllinux_1_1 ships; arm64 runners have no
+        # node24_alpine at all, so only override it on x86_64.
+        - ${{ endsWith(matrix.MANYLINUX.NAME, 'x86_64') && '/staticnodehost/24:/__e/node24_alpine:ro,rshared' || '/staticnodehost/24:/staticnode24:ro,rshared' }}
     strategy:
       fail-fast: false
       matrix:
@@ -71,10 +67,10 @@ jobs:
           - { NAME: "musllinux_1_1_x86_64", CONTAINER: "cryptography-musllinux_1_1:x86_64", RUNNER: "ubuntu-latest"}
           - { NAME: "musllinux_1_2_x86_64", CONTAINER: "cryptography-musllinux_1_2:x86_64", RUNNER: "ubuntu-latest"}
 
-          - { NAME: "manylinux2014_aarch64", CONTAINER: "cryptography-manylinux2014_aarch64", RUNNER: [self-hosted, Linux, ARM64] }
-          - { NAME: "manylinux_2_28_aarch64", CONTAINER: "cryptography-manylinux_2_28:aarch64", RUNNER: [self-hosted, Linux, ARM64]}
-          - { NAME: "musllinux_1_1_aarch64", CONTAINER: "cryptography-musllinux_1_1:aarch64", RUNNER: [self-hosted, Linux, ARM64]}
-          - { NAME: "musllinux_1_2_aarch64", CONTAINER: "cryptography-musllinux_1_2:aarch64", RUNNER: [self-hosted, Linux, ARM64]}
+          - { NAME: "manylinux2014_aarch64", CONTAINER: "cryptography-manylinux2014_aarch64", RUNNER: ubuntu-24.04-arm }
+          - { NAME: "manylinux_2_28_aarch64", CONTAINER: "cryptography-manylinux_2_28:aarch64", RUNNER: ubuntu-24.04-arm}
+          - { NAME: "musllinux_1_1_aarch64", CONTAINER: "cryptography-musllinux_1_1:aarch64", RUNNER: ubuntu-24.04-arm}
+          - { NAME: "musllinux_1_2_aarch64", CONTAINER: "cryptography-musllinux_1_2:aarch64", RUNNER: ubuntu-24.04-arm}
         exclude:
           # There are no readily available musllinux PyPy distributions
           - PYTHON: { VERSION: "pp39-pypy39_pp73" }
@@ -82,18 +78,18 @@ jobs:
           - PYTHON: { VERSION: "pp310-pypy310_pp73" }
             MANYLINUX: { NAME: "musllinux_1_1_x86_64", CONTAINER: "cryptography-musllinux_1_1:x86_64", RUNNER: "ubuntu-latest"}
           - PYTHON: { VERSION: "pp39-pypy39_pp73" }
-            MANYLINUX: { NAME: "musllinux_1_1_aarch64", CONTAINER: "cryptography-musllinux_1_1:aarch64", RUNNER: [self-hosted, Linux, ARM64]}
+            MANYLINUX: { NAME: "musllinux_1_1_aarch64", CONTAINER: "cryptography-musllinux_1_1:aarch64", RUNNER: ubuntu-24.04-arm}
           - PYTHON: { VERSION: "pp310-pypy310_pp73" }
-            MANYLINUX: { NAME: "musllinux_1_1_aarch64", CONTAINER: "cryptography-musllinux_1_1:aarch64", RUNNER: [self-hosted, Linux, ARM64]}
+            MANYLINUX: { NAME: "musllinux_1_1_aarch64", CONTAINER: "cryptography-musllinux_1_1:aarch64", RUNNER: ubuntu-24.04-arm}
 
           - PYTHON: { VERSION: "pp39-pypy39_pp73" }
             MANYLINUX: { NAME: "musllinux_1_2_x86_64", CONTAINER: "cryptography-musllinux_1_2:x86_64", RUNNER: "ubuntu-latest"}
           - PYTHON: { VERSION: "pp310-pypy310_pp73" }
             MANYLINUX: { NAME: "musllinux_1_2_x86_64", CONTAINER: "cryptography-musllinux_1_2:x86_64", RUNNER: "ubuntu-latest"}
           - PYTHON: { VERSION: "pp39-pypy39_pp73" }
-            MANYLINUX: { NAME: "musllinux_1_2_aarch64", CONTAINER: "cryptography-musllinux_1_2:aarch64", RUNNER: [self-hosted, Linux, ARM64]}
+            MANYLINUX: { NAME: "musllinux_1_2_aarch64", CONTAINER: "cryptography-musllinux_1_2:aarch64", RUNNER: ubuntu-24.04-arm}
           - PYTHON: { VERSION: "pp310-pypy310_pp73" }
-            MANYLINUX: { NAME: "musllinux_1_2_aarch64", CONTAINER: "cryptography-musllinux_1_2:aarch64", RUNNER: [self-hosted, Linux, ARM64]}
+            MANYLINUX: { NAME: "musllinux_1_2_aarch64", CONTAINER: "cryptography-musllinux_1_2:aarch64", RUNNER: ubuntu-24.04-arm}
 
             # We also don't build pypy wheels for anything except the latest manylinux
           - PYTHON: { VERSION: "pp39-pypy39_pp73" }
@@ -101,9 +97,9 @@ jobs:
           - PYTHON: { VERSION: "pp310-pypy310_pp73" }
             MANYLINUX: { NAME: "manylinux2014_x86_64", CONTAINER: "cryptography-manylinux2014:x86_64", RUNNER: "ubuntu-latest"}
           - PYTHON: { VERSION: "pp39-pypy39_pp73" }
-            MANYLINUX: { NAME: "manylinux2014_aarch64", CONTAINER: "cryptography-manylinux2014_aarch64", RUNNER: [self-hosted, Linux, ARM64]}
+            MANYLINUX: { NAME: "manylinux2014_aarch64", CONTAINER: "cryptography-manylinux2014_aarch64", RUNNER: ubuntu-24.04-arm}
           - PYTHON: { VERSION: "pp310-pypy310_pp73" }
-            MANYLINUX: { NAME: "manylinux2014_aarch64", CONTAINER: "cryptography-manylinux2014_aarch64", RUNNER: [self-hosted, Linux, ARM64]}
+            MANYLINUX: { NAME: "manylinux2014_aarch64", CONTAINER: "cryptography-manylinux2014_aarch64", RUNNER: ubuntu-24.04-arm}
     name: "${{ matrix.PYTHON.VERSION }} for ${{ matrix.MANYLINUX.NAME }}"
     steps:
       - name: Ridiculous-er workaround for static node20
@@ -127,6 +123,51 @@ jobs:
           sparse-checkout: |
             ${{ env.BUILD_REQUIREMENTS_PATH }}
           sparse-checkout-cone-mode: false
+      - name: Provision PyPy missing from the current manylinux image
+        if: startsWith(matrix.PYTHON.VERSION, 'pp')
+        run: |
+          set -xe
+          PYDIR=/opt/python/${{ matrix.PYTHON.VERSION }}
+          if [ ! -x "${PYDIR}/bin/python" ]; then
+            case "${{ matrix.PYTHON.VERSION }}" in
+              pp39-*) PYV=3.9 ;;
+              pp310-*) PYV=3.10 ;;
+            esac
+            case "$(uname -m)" in
+              x86_64) PYARCH=linux64 ;;
+              aarch64) PYARCH=aarch64 ;;
+            esac
+            command -v bzip2 >/dev/null || yum -y install bzip2
+            curl -fsSL "https://downloads.python.org/pypy/pypy${PYV}-v7.3.16-${PYARCH}.tar.bz2" -o /tmp/pypy.tar.bz2
+            mkdir -p "${PYDIR}"
+            tar -xjf /tmp/pypy.tar.bz2 -C "${PYDIR}" --strip-components=1
+            [ -e "${PYDIR}/bin/python" ] || ln -s pypy3 "${PYDIR}/bin/python"
+          fi
+          "${PYDIR}/bin/python" --version
+      - name: Remove the image's newer OpenSSL
+        run: rm -rf /opt/pyca/cryptography/openssl
+      - name: Cache OpenSSL 3.2.2
+        id: ossl-cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/pyca/cryptography/openssl
+          key: pyca-openssl-3.2.2-${{ matrix.MANYLINUX.NAME }}-1
+      - name: Build OpenSSL 3.2.2 (pyca/infra install_openssl.sh as of 2024-06)
+        if: steps.ossl-cache.outputs.cache-hit != 'true'
+        run: |
+          set -xe
+          OPENSSL_VERSION="openssl-3.2.2"
+          OPENSSL_SHA256="197149c18d9e9f292c43f0400acaba12e5f52cacfe050f3d199277ea738ec2e7"
+          OPENSSL_BUILD_FLAGS="no-ssl3 no-ssl3-method no-zlib no-shared no-module no-comp no-dynamic-engine no-apps no-docs no-sm2-precomp enable-ec_nistp_64_gcc_128"
+          cd /tmp
+          curl -fsSLO "https://github.com/openssl/openssl/releases/download/${OPENSSL_VERSION}/${OPENSSL_VERSION}.tar.gz"
+          echo "${OPENSSL_SHA256}  ${OPENSSL_VERSION}.tar.gz" | sha256sum -c -
+          tar zxf ${OPENSSL_VERSION}.tar.gz
+          cd ${OPENSSL_VERSION}
+          ./config $OPENSSL_BUILD_FLAGS --prefix=/opt/pyca/cryptography/openssl --openssldir=/opt/pyca/cryptography/openssl
+          make depend
+          make -j"$(nproc)"
+          make install_sw install_ssldirs
       - run: /opt/python/${{ matrix.PYTHON.VERSION }}/bin/python -m venv .venv
       - name: Install Python dependencies
         run: .venv/bin/pip install --require-hashes -r ${{ env.BUILD_REQUIREMENTS_PATH }}
@@ -145,11 +186,36 @@ jobs:
               .venv/bin/python -m pip wheel -v --no-deps $PY_LIMITED_API cryptograph*.tar.gz -w dist/ && mv dist/cryptography*.whl tmpwheelhouse
         env:
           RUSTUP_HOME: /root/.rustup
+      # The current pyca image ships an auditwheel that orders the legacy
+      # alias first (manylinux2014_x86_64.manylinux_2_17_x86_64); the release
+      # was repaired with auditwheel 6.0.0, which names it
+      # manylinux_2_17_x86_64.manylinux2014_x86_64. Put 6.0.0 first on PATH.
+      - name: Install release-era auditwheel
+        run: |
+          .venv/bin/pip install auditwheel==6.0.0
+          echo "$(pwd)/.venv/bin" >> $GITHUB_PATH
+      # auditwheel grafts the image's libgcc_s into musllinux wheels. The
+      # musllinux_1_2 image has since moved off Alpine 3.19; graft the
+      # libgcc_s the release shipped (Alpine 3.19 libgcc 13.2.1_git20231014-r0)
+      # by putting it first on the library path auditwheel resolves from.
+      - name: Use the release-era Alpine 3.19 libgcc_s for grafting
+        if: startsWith(matrix.MANYLINUX.NAME, 'musllinux_1_2')
+        run: |
+          set -xe
+          case "$(uname -m)" in
+            x86_64) LIBGCC_SHA256=a3a07607d41a4475162c5d53834944b6ec1dfbda4fcd41eb7d9d6740f328deb1 ;;
+            aarch64) LIBGCC_SHA256=7393e60300473f93089b139a37631b60bfc923bd86c0c282abeed82102943b08 ;;
+          esac
+          mkdir -p /opt/alpine-3.19-libgcc
+          curl -fsSL -o /tmp/libgcc.apk "https://dl-cdn.alpinelinux.org/alpine/v3.19/main/$(uname -m)/libgcc-13.2.1_git20231014-r0.apk"
+          .venv/bin/python -c "import gzip, io, tarfile; t = tarfile.open(fileobj=io.BytesIO(gzip.open('/tmp/libgcc.apk').read()), ignore_zeros=True); open('/opt/alpine-3.19-libgcc/libgcc_s.so.1', 'wb').write(t.extractfile('usr/lib/libgcc_s.so.1').read())"
+          echo "${LIBGCC_SHA256}  /opt/alpine-3.19-libgcc/libgcc_s.so.1" | sha256sum -c -
+          echo "LD_LIBRARY_PATH=/opt/alpine-3.19-libgcc" >> $GITHUB_ENV
       - run: auditwheel repair --plat ${{ matrix.MANYLINUX.NAME }} tmpwheelhouse/cryptograph*.whl -w wheelhouse/
       - run: unzip wheelhouse/*.whl -d execstack.check
       - run: |
           results=$(readelf -lW execstack.check/cryptography/hazmat/bindings/*.so)
-          count=$(echo "$results" | grep -c 'GNU_STACK.*[R ][W ]E' || true)
+          count=$(echo "$results" | awk '/GNU_STACK.*[R ][W ]E/{n++} END{print n+0}')
           if [ "$count" -ne 0 ]; then
             exit 1
           else
@@ -167,7 +233,8 @@ jobs:
 
   macos:
     needs: [sdist]
-    runs-on: macos-13
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -239,15 +306,18 @@ jobs:
         with:
           python-version: ${{ matrix.PYTHON.VERSION }}
         if: contains(matrix.PYTHON.VERSION, 'pypy')
-      - uses: dawidd6/action-download-artifact@deb3bb83256a78589fef6a7b942e5f2573ad7c13 # v5
+      - name: Get the OpenSSL build action from repository
+        uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4.1.6
         with:
-          repo: pyca/infra
-          workflow: build-macos-openssl.yml
-          branch: main
-          workflow_conclusion: success
-          name: openssl-macos-universal2
+          ref: ${{ github.event.inputs.version || github.ref }}
+          persist-credentials: false
+          path: seal-actions
+          sparse-checkout: |
+            .github/actions/pyca-openssl
+          sparse-checkout-cone-mode: false
+      - uses: ./seal-actions/.github/actions/pyca-openssl
+        with:
           path: "../openssl-macos-universal2/"
-          github_token: ${{ secrets.GITHUB_TOKEN }}
       - uses: dtolnay/rust-toolchain@1482605bfc5719782e1267fd0c0cc350fe7646b8
         with:
           toolchain: stable
@@ -293,6 +363,7 @@ jobs:
   windows:
     needs: [sdist]
     runs-on: windows-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -336,15 +407,19 @@ jobs:
           toolchain: 1.77.2
           target: ${{ matrix.WINDOWS.RUST_TRIPLE }}
 
-      - uses: dawidd6/action-download-artifact@deb3bb83256a78589fef6a7b942e5f2573ad7c13 # v5
+      - name: Get the OpenSSL build action from repository
+        uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4.1.6
         with:
-          repo: pyca/infra
-          workflow: build-windows-openssl.yml
-          branch: main
-          workflow_conclusion: success
-          name: "openssl-${{ matrix.WINDOWS.WINDOWS }}"
+          ref: ${{ github.event.inputs.version || github.ref }}
+          persist-credentials: false
+          path: seal-actions
+          sparse-checkout: |
+            .github/actions/pyca-openssl
+          sparse-checkout-cone-mode: false
+      - uses: ./seal-actions/.github/actions/pyca-openssl
+        with:
           path: "C:/openssl-${{ matrix.WINDOWS.WINDOWS }}/"
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          windows-arch: ${{ matrix.WINDOWS.WINDOWS }}
       - name: Configure OpenSSL
         run: |
             echo "OPENSSL_DIR=C:/openssl-${{ matrix.WINDOWS.WINDOWS }}" >> $GITHUB_ENV

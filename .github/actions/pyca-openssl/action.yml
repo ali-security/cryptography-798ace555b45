@@ -1,0 +1,135 @@
+name: Build pyca OpenSSL
+description: >-
+  Builds the static OpenSSL 3.2.2 that the 42.0.x macOS/Windows wheels were
+  linked against, following pyca/infra's build-macos-openssl.yml /
+  build-windows-openssl.yml as of pyca/infra 22f01d1 (2024-06). The artifact
+  those workflows publish today is OpenSSL 4.x, which openssl-sys 0.9.102
+  rejects, so it can no longer be downloaded from pyca/infra.
+inputs:
+  path:
+    description: Install prefix (receives include/ and lib/)
+    required: true
+  windows-arch:
+    description: win32 or win64 (Windows only)
+    required: false
+    default: ''
+
+runs:
+  using: "composite"
+
+  steps:
+    - name: Cache OpenSSL
+      id: cache
+      uses: actions/cache@v4
+      with:
+        # actions/cache refuses relative ('..') paths, so cache an absolute
+        # staging dir and copy it to inputs.path afterwards.
+        path: ${{ runner.temp }}/pyca-openssl
+        key: pyca-openssl-3.2.2-${{ runner.os }}-${{ inputs.windows-arch }}-2
+
+    - name: Download OpenSSL source
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -xe
+        mkdir -p "${RUNNER_TEMP}/osslsrc"
+        cd "${RUNNER_TEMP}/osslsrc"
+        curl -fsSL -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.2.2/openssl-3.2.2.tar.gz
+        if command -v sha256sum >/dev/null; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
+        echo "197149c18d9e9f292c43f0400acaba12e5f52cacfe050f3d199277ea738ec2e7  openssl.tar.gz" | ${SHA256} -c -
+
+    - name: Build OpenSSL for macOS (universal2)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
+      shell: bash
+      env:
+        OUT: ${{ runner.temp }}/pyca-openssl
+      run: |
+        set -xe
+        OPENSSL_BUILD_FLAGS="no-ssl3 no-ssl3-method no-zlib no-shared no-module no-comp no-dynamic-engine no-apps no-docs no-sm2-precomp enable-ec_nistp_64_gcc_128"
+        mkdir -p "${OUT}"
+        OUT="$(cd "${OUT}" && pwd)"
+        cd "${RUNNER_TEMP}/osslsrc"
+        for ARCH in x86_64 arm64; do
+          if [ "${ARCH}" = "x86_64" ]; then
+            ARCH_CFLAGS="-mmacosx-version-min=10.12 -march=core2"
+            OPENSSLDIR="/usr/local/etc/openssl@3"
+          else
+            ARCH_CFLAGS="-mmacosx-version-min=11.0"
+            OPENSSLDIR="/opt/homebrew/etc/openssl@3"
+          fi
+          mkdir "src-${ARCH}"
+          tar zxf openssl.tar.gz -C "src-${ARCH}" --strip-components=1
+          pushd "src-${ARCH}"
+          CFLAGS="${ARCH_CFLAGS}" perl ./Configure \
+              --prefix="${RUNNER_TEMP}/osslsrc/${ARCH}" \
+              --openssldir="${OPENSSLDIR}" \
+              "darwin64-${ARCH}-cc" \
+              ${OPENSSL_BUILD_FLAGS}
+          make -j"$(sysctl -n hw.logicalcpu)"
+          make install_sw
+          popd
+        done
+        mkdir -p "${OUT}/bin" "${OUT}/lib"
+        cp -r x86_64/include "${OUT}/"
+        cp -r x86_64/lib/pkgconfig "${OUT}/lib/"
+        lipo -create -output "${OUT}/lib/libssl.a" x86_64/lib/libssl.a arm64/lib/libssl.a
+        lipo -create -output "${OUT}/lib/libcrypto.a" x86_64/lib/libcrypto.a arm64/lib/libcrypto.a
+        lipo -info "${OUT}/lib/libcrypto.a"
+
+    - name: Install NASM
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: bash
+      run: choco install -y nasm
+
+    - name: Extract OpenSSL source (Windows)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: bash
+      run: |
+        set -xe
+        cd "${RUNNER_TEMP}/osslsrc"
+        tar zxf openssl.tar.gz
+
+    - name: Build OpenSSL for Windows
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: cmd
+      env:
+        BUILDARCH: ${{ inputs.windows-arch }}
+        OPENSSL_BUILD_FLAGS_WINDOWS: "no-ssl3 no-ssl3-method no-zlib no-shared no-module no-comp no-dynamic-engine no-apps no-docs no-sm2-precomp"
+      run: |
+        @echo on
+        cd /d "%RUNNER_TEMP%\osslsrc\openssl-3.2.2"
+        SET PATH=%PATH%;C:\Program Files\NASM
+        for /f "usebackq tokens=*" %%i in (`vswhere -latest -products * -property installationPath`) do set VSINSTALL=%%i
+        if "%BUILDARCH%" == "win32" (
+            CALL "%VSINSTALL%\VC\Auxiliary\Build\vcvarsall.bat" x86
+            perl Configure %OPENSSL_BUILD_FLAGS_WINDOWS% VC-WIN32
+        ) else (
+            CALL "%VSINSTALL%\VC\Auxiliary\Build\vcvarsall.bat" x64
+            perl Configure %OPENSSL_BUILD_FLAGS_WINDOWS% VC-WIN64A
+        )
+        if %errorlevel% neq 0 exit /b %errorlevel%
+        nmake
+        if %errorlevel% neq 0 exit /b %errorlevel%
+
+    - name: Install OpenSSL (Windows)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: bash
+      env:
+        OUT: ${{ runner.temp }}/pyca-openssl
+      run: |
+        set -xe
+        cd "${RUNNER_TEMP}/osslsrc/openssl-3.2.2"
+        mkdir -p "${OUT}/lib"
+        cp libcrypto.lib libssl.lib "${OUT}/lib/"
+        cp -r include "${OUT}/include"
+
+    - name: Install OpenSSL into the requested path
+      shell: bash
+      env:
+        SRC: ${{ runner.temp }}/pyca-openssl
+        DEST: ${{ inputs.path }}
+      run: |
+        set -xe
+        mkdir -p "${DEST}"
+        cp -R "${SRC}/." "${DEST}/"
+        ls -R "${DEST}/lib"
